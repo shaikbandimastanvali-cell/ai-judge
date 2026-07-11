@@ -7,8 +7,8 @@ from groq import Groq
 # --- AI & API CONFIGURATION ---
 @st.cache_resource
 def get_groq_client():
-    # Automatically pulls GROQ_API_KEY from environment variables
-    return Groq()
+    # Explicitly reads from Streamlit's secure secrets vault
+    return Groq(api_key=st.secrets["GROQ_API_KEY"])
 
 def advanced_query_analyzer(user_message, chat_history):
     """Agent 1: Multi-Turn Multilingual Query Analyzer via Groq."""
