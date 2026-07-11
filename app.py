@@ -11,7 +11,7 @@ def get_groq_client():
     return Groq(api_key=st.secrets["GROQ_API_KEY"])
 
 def advanced_query_analyzer(user_message, chat_history):
-    """Agent 1: Multi-Turn Multilingual Query Analyzer via Groq."""
+    """Agent 1: Multi-Turn Multilingual Query Analyzer & Intent Filter."""
     client = get_groq_client()
     
     history_context = ""
@@ -20,16 +20,16 @@ def advanced_query_analyzer(user_message, chat_history):
         
     system_instruction = """
     You are a Senior Legal Analyst. Review the user's latest message alongside the past chat history.
-    1. If the user speaks in Hindi, Telugu, Tamil, or conversational English slang, translate the core intent.
-    2. Extract the primary criminal offenses, civil disputes, or legal actions implied.
-    3. Output ONLY 3 to 5 space-separated English legal keywords for database querying.
-    4. Do not include punctuation, markdown, or full sentences.
+    
+    CRITICAL INTENT FILTER RULES:
+    1. If the user's message is a greeting (e.g., "hi", "hello"), casual praise ("amazing", "cool"), or random gibberish ("aa", "xyz") without any real legal query or context, you MUST output exactly the single word: CASUAL.
+    2. Otherwise, extract the primary criminal offenses, civil disputes, or legal actions implied.
+    3. Output ONLY 3 to 5 space-separated English legal keywords for database querying. Do not include punctuation, markdown, or full sentences.
     """
     
     prompt = f"Chat History:\n{history_context}\nLatest User Message: {user_message}"
     
     try:
-        # Using Llama 3.3 70B for highly accurate structural translation
         completion = client.chat.completions.create(
             model="llama-3.3-70b-versatile",
             messages=[
@@ -44,7 +44,7 @@ def advanced_query_analyzer(user_message, chat_history):
 
 def fetch_kanoon_document(search_query):
     """Agent 2: Live Legal API Fetcher Engine."""
-    KANOON_API_KEY = os.environ.get("KANOON_API_KEY")
+    KANOON_API_KEY = st.secrets.get("KANOON_API_KEY")
     if not KANOON_API_KEY:
         return None
 
@@ -71,33 +71,40 @@ def fetch_kanoon_document(search_query):
         return None
     return None
 
-def senior_judge_reasoner(user_message, chat_history, legal_context):
-    """Agent 3: The Senior Judge Reasoner via Groq."""
+def senior_judge_reasoner(user_message, chat_history, legal_context, is_casual=False):
+    """Agent 3: The Ultra-Concise Senior Judge Reasoner."""
     client = get_groq_client()
     
     history_context = ""
     for msg in chat_history:
         history_context += f"{msg['role']}: {msg['text']}\n"
 
-    system_instruction = """
-    You are a wise, highly experienced Senior Judge of the Supreme Court of India. 
-    Analyze the user's situation using the provided legal database context.
-    
-    CRITICAL STRUCTURE RULES:
-    You must format your response exactly in these four clean, micro-summarized sections using Markdown bolding. Keep sections short and scannable.
-    
-    **⚖️ THE VERDICT**
-    (A 2-sentence simple explanation of the legal status of this situation in plain, understandable language.)
-    
-    **🚨 BNS & IPC PUNISHMENT**
-    (List the specific section numbers from both the old Indian Penal Code (IPC) and new Bharatiya Nyaya Sanhita (BNS) if applicable. Clearly state the exact jail term or fine. If no specific law covers it, explain the alternative remedies clearly.)
-    
-    **📖 REAL-WORLD CASE EXAMPLE**
-    (Name a real case or precedent from the context. Provide a 2-line clean summary of what the court decided.)
-    
-    **💡 JUDICIAL ADVICE**
-    (Practical, objective guidance on what steps a person in this situation should take next.)
-    """
+    if is_casual:
+        system_instruction = """
+        You are a polite Senior Judge. Respond to the user's casual message or greeting warmly, 
+        and invite them to describe any legal scenario or question they have in plain language. Keep it to 1-2 sentences.
+        """
+    else:
+        system_instruction = """
+        You are a wise, highly experienced Senior Judge of the Supreme Court of India. 
+        Analyze the user's situation using the provided legal database context.
+        
+        CRITICAL STRUCTURE RULES:
+        You must format your response exactly in these four clean, micro-summarized sections using Markdown bolding. 
+        Keep every section extremely brief, punchy, and scannable. Avoid long-winded paragraphs.
+        
+        **⚖️ THE VERDICT**
+        (Max 2 sentences. A simple, direct summary of the legal situation.)
+        
+        **🚨 BNS & IPC PUNISHMENT**
+        (Bullet points only. List specific section numbers and exact penalties like jail terms or fines. Be perfectly concise.)
+        
+        **📖 REAL-WORLD CASE EXAMPLE**
+        (Max 2 sentences. Mention a real precedent or case name from the context and the crisp outcome.)
+        
+        **💡 JUDICIAL ADVICE**
+        (Max 2 bullet points. Direct, practical next steps for a common citizen.)
+        """
     
     prompt = f"Database Context:\n{legal_context}\n\nChat History:\n{history_context}\nUser's Current Issue: {user_message}"
     
@@ -114,7 +121,7 @@ def senior_judge_reasoner(user_message, chat_history, legal_context):
 # --- STREAMLIT UI ARCHITECTURE ---
 st.set_page_config(page_title="Nyaya AI - Groq Engine", page_icon="⚖️", layout="centered")
 
-st.title("⚖️ Nyaya AI: Supreme Assistant Engine (Groq Powered)")
+st.title("⚖️ Nyaya AI: Supreme Assistant Engine")
 st.caption("Advanced Conversational Multi-Agent RAG Pipeline over Indian Jurisprudence")
 st.divider()
 
@@ -130,7 +137,7 @@ if user_input := st.chat_input("Describe the situation or ask a follow-up questi
         st.markdown(user_input)
         
     with st.status("Senior Judge is evaluating context...", expanded=False) as status:
-        status.update(label="🧠 Analyzing query intent via Llama 3.3...")
+        status.update(label="🧠 Analyzing query intent...")
         search_keywords = advanced_query_analyzer(user_input, st.session_state.messages)
         
         if "ERROR:" in search_keywords:
@@ -138,18 +145,23 @@ if user_input := st.chat_input("Describe the situation or ask a follow-up questi
             st.error(search_keywords)
             st.stop()
             
-        st.write(f"**Generated Search Keywords:** `{search_keywords}`")
-        
-        status.update(label=f"📡 Querying IPC, BNS, and Kanoon for: '{search_keywords}'...")
-        context_data = fetch_kanoon_document(search_keywords)
-        
-        if context_data:
-            legal_context = f"Source Case: {context_data['title']}\nText: {context_data['text']}"
+        # Check if the message is casual chatter
+        if search_keywords.upper() == "CASUAL":
+            status.update(label="💬 Handling casual conversation...", state="running")
+            judge_verdict = senior_judge_reasoner(user_input, st.session_state.messages, "", is_casual=True)
         else:
-            legal_context = "No direct case precedents found in database. Rely on foundational legal logic."
+            st.write(f"**Generated Search Keywords:** `{search_keywords}`")
+            status.update(label=f"📡 Querying databases for: '{search_keywords}'...")
+            context_data = fetch_kanoon_document(search_keywords)
             
-        status.update(label="⚖️ Formulating final judicial verdict...")
-        judge_verdict = senior_judge_reasoner(user_input, st.session_state.messages, legal_context)
+            if context_data:
+                legal_context = f"Source Case: {context_data['title']}\nText: {context_data['text']}"
+            else:
+                legal_context = "No direct case precedents found in database. Rely on foundational legal logic."
+                
+            status.update(label="⚖️ Formulating concise judicial verdict...")
+            judge_verdict = senior_judge_reasoner(user_input, st.session_state.messages, legal_context, is_casual=False)
+            
         status.update(label="✅ Evaluation Complete", state="complete")
 
     with st.chat_message("assistant"):
